@@ -209,6 +209,7 @@ bool VoodooHDADevice::init(OSDictionary *dict)
 	mFBNotifier = NULL;
 	mNotificationObj = NULL;
 	mNumHDMIEngines = 0;
+	mCodecsShutDown = false;
 	bzero(mHDMIEngines, sizeof(mHDMIEngines));
 //	IOLog("VoodooHDA DBG: init() called, dict=%p\n", dict);
 	if (!super::init(dict)) {
@@ -864,9 +865,69 @@ done:
 	return result;
 }
 
+void VoodooHDADevice::shutdownCodecs()
+{
+	if (!mRegBase || mCodecsShutDown)
+		return;
+
+	LOCK();
+	if (mCodecsShutDown) {
+		UNLOCK();
+		return;
+	}
+	mCodecsShutDown = true;
+
+	for (int i = 0; i < mNumChannels; i++) {
+		if (mChannels[i].flags & HDAC_CHN_RUNNING) {
+			channelStop(&mChannels[i], false);
+		}
+	}
+
+	if (mCorbMem && mRirbMem) {
+		for (int codecNum = 0; codecNum < HDAC_CODEC_MAX; codecNum++) {
+			Codec *codec = mCodecs[codecNum];
+			if (!codec)
+				continue;
+			nid_t cad = codec->cad;
+			for (int funcGroupNum = 0; funcGroupNum < codec->numFuncGroups; funcGroupNum++) {
+				FunctionGroup *funcGroup = &codec->funcGroups[funcGroupNum];
+				if (funcGroup->nodeType == HDA_PARAM_FCT_GRP_TYPE_NODE_TYPE_AUDIO && funcGroup->widgets) {
+					for (int i = 0; i < funcGroup->numNodes; i++) {
+						Widget *w = &funcGroup->widgets[i];
+						if (w->type == HDA_PARAM_AUDIO_WIDGET_CAP_TYPE_AUDIO_OUTPUT || w->params.outAmpCap) {
+							sendCommand((((UInt32)cad) << 28) | (((UInt32)w->nid) << 20) | 0x0003B080U, cad);
+						}
+						if (w->type == HDA_PARAM_AUDIO_WIDGET_CAP_TYPE_PIN_COMPLEX) {
+							sendCommand((((UInt32)cad) << 28) | (((UInt32)w->nid) << 20) | 0x00070700U, cad);
+							sendCommand((((UInt32)cad) << 28) | (((UInt32)w->nid) << 20) | 0x00070C00U, cad);
+						}
+					}
+					sendCommand((((UInt32)cad) << 28) | (((UInt32)funcGroup->nid) << 20) | 0x0007FF00U, cad);
+					IODelay(1000);
+				}
+				sendCommand(HDA_CMD_SET_POWER_STATE(cad, funcGroup->nid, HDA_CMD_POWER_STATE_D3), cad);
+			}
+		}
+		IODelay(2000);
+	}
+
+	if (!resetController(false))
+		errorMsg("warning: resetController failed\n");
+	UNLOCK();
+}
+
+void VoodooHDADevice::systemWillShutdown(IOOptionBits specifier)
+{
+	logMsg("VoodooHDADevice[%p]::systemWillShutdown(0x%x)\n", this, (unsigned int)specifier);
+	shutdownCodecs();
+	super::systemWillShutdown(specifier);
+}
+
 void VoodooHDADevice::stop(IOService *provider)
 {
 	logMsg("VoodooHDADevice[%p]::stop\n", this);
+
+	shutdownCodecs();
 
 	if (mFBNotifier) {
 		mFBNotifier->stopMatching();
@@ -897,12 +958,6 @@ void VoodooHDADevice::stop(IOService *provider)
 		mWorkLoop = NULL;
 	}
 
-	if (mRegBase) {
-		LOCK();
-		if (!resetController(false))
-			errorMsg("warning: resetController failed\n");
-		UNLOCK();
-	}
 	if (mPciNub &&
 		(mPciNub->isOpen(this) || mPciNub->open(this))) {
 		if (oldConfig != UINT16_MAX)

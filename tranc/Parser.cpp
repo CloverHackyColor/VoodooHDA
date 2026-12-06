@@ -320,12 +320,24 @@ void VoodooHDADevice::powerup(FunctionGroup *funcGroup)
 {
 	nid_t cad = funcGroup->codec->cad;
 	//logMsg("VoodooHDADevice::PowerUp\n");
+	// Send standard HDA AFG Reset (0x7FF00) before D0 power-up to clear stale warm-reboot codec state
+	UInt32 resetVerb = (((UInt32)cad) << 28) | (((UInt32)funcGroup->nid) << 20) | 0x0007FF00U;
+	sendCommand(resetVerb, cad);
+	IODelay(1000);
+	sendCommand(resetVerb, cad);
+	IODelay(5000);
+
 	sendCommand(HDA_CMD_SET_POWER_STATE(cad, funcGroup->nid, HDA_CMD_POWER_STATE_D0), cad);
 	IODelay(100);
 
 	for (int i = funcGroup->startNode; i < funcGroup->endNode; i++)
 		sendCommand(HDA_CMD_SET_POWER_STATE(cad, i, HDA_CMD_POWER_STATE_D0), cad);
 	IODelay(1000);
+
+	// For SN6140 (0x14f11f87), explicitly mute unused DAC 0x10 (NID 16) to avoid stale warm-reboot output
+	if (CODEC_ID(funcGroup->codec) == 0x14f11f87) {
+		sendCommand((((UInt32)cad) << 28) | (0x10U << 20) | 0x0003B080U, cad);
+	}
 }
 
 void VoodooHDADevice::applyAppleALCExtraVerbs(FunctionGroup *funcGroup)

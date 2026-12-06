@@ -180,12 +180,14 @@ public:
 	UInt16 mMixerDefaults[SOUND_MIXER_NRDEVICES];
 	bool mAllowMSI;
 	bool mDmaPosMemAllocated;
+	bool mCodecsShutDown;
   
   void handleHDMIHotPlug(int hdmiIndex, bool connected);
   int findHDMIPinByTag(UInt8 tag);
   int findHDMIPinByNID(UInt16 nid);
 
 	bool resetController(bool wakeup);
+	void shutdownCodecs();
 	bool getCapabilities();
 
 	UInt8 readData8(UInt32 offset);
@@ -200,6 +202,7 @@ public:
 	virtual bool initHardware(IOService *provider) override;
 	virtual bool createAudioEngine(Channel *channel);
 	virtual void stop(IOService *provider) override;
+	virtual void systemWillShutdown(IOOptionBits specifier) override;
 	virtual void free() override;
 
 	virtual IOReturn performPowerStateChange(IOAudioDevicePowerState oldPowerState,
