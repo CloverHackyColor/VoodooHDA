@@ -27,23 +27,6 @@ OSDefineMetaClassAndStructors(VoodooHDAEngine, IOAudioEngine)
 #define SAMPLE_OFFSET		64	// note: these values definitely need to be tweaked
 #define SAMPLE_LATENCY		32
 
-// The personality may override the safety offset and latency (in sample frames) and whether the
-// engine's clock counts as stable. A virtual controller that moves its DMA position in steps (VMware
-// moves a whole period at a time) needs a safety offset of at least one step: Core Audio writes that
-// far ahead of where it thinks the DMA is, and a step that reaches past what it wrote plays stale
-// or erased samples.
-static UInt32 personalityNumber(IOService *service, const char *key, UInt32 fallback)
-{
-	OSNumber *number = OSDynamicCast(OSNumber, service->getProperty(key));
-	return number ? number->unsigned32BitValue() : fallback;
-}
-
-static bool personalityBool(IOService *service, const char *key, bool fallback)
-{
-	OSBoolean *value = OSDynamicCast(OSBoolean, service->getProperty(key));
-	return value ? value->isTrue() : fallback;
-}
-
 //extern const char * const gDeviceTypes[], * const gConnTypes[];
 
 #define kVoodooHDAPortSubTypeBase		'voo\x40'
@@ -391,10 +374,18 @@ bool VoodooHDAEngine::initHardware(IOService *provider)
 	logMsg("setDesc portName = %s\n", mPortName);
 	setDescription(mPortName);
 
+	// The personality (or a boot-arg, see VoodooHDADevice::tuning) may override the safety offset and
+	// latency (in sample frames) and whether the engine's clock counts as stable. A virtual controller
+	// that moves its DMA position in steps (VMware moves a whole period at a time) needs a safety offset
+	// of at least one step: Core Audio writes that far ahead of where it thinks the DMA is, and a step
+	// that reaches past what it wrote plays stale or erased samples.
 	{
-		UInt32 sampleOffset = personalityNumber(mDevice, "SampleOffset", SAMPLE_OFFSET);
-		UInt32 sampleLatency = personalityNumber(mDevice, "SampleLatency", SAMPLE_LATENCY);
-		bool clockIsStable = personalityBool(mDevice, "ClockIsStable", true);
+		UInt32 sampleOffset = mDevice->tuning("SampleOffset", "voodoohda-sample-offset", SAMPLE_OFFSET);
+		UInt32 sampleLatency = mDevice->tuning("SampleLatency", "voodoohda-sample-latency", SAMPLE_LATENCY);
+		bool clockIsStable = mDevice->tuning("ClockIsStable", "voodoohda-clock-stable", true);
+		IOLog("VoodooHDA: %u buffer blocks, sample offset %u, latency %u, clock %s\n",
+				(unsigned) mChannel->numBlocks, (unsigned) sampleOffset, (unsigned) sampleLatency,
+				clockIsStable ? "stable" : "not stable");
 		setSampleOffset(sampleOffset);
 		setInputSampleOffset(sampleOffset);
 		setSampleLatency(sampleLatency);

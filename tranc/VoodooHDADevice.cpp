@@ -4086,6 +4086,22 @@ int VoodooHDADevice::bdlAlloc(Channel *channel)
 /*******************************************************************************************/
 /*******************************************************************************************/
 
+UInt32 VoodooHDADevice::tuning(const char *key, const char *bootArg, UInt32 fallback)
+{
+	UInt32 value;
+	if (PE_parse_boot_argn(bootArg, &value, sizeof value))
+		return value;
+	OSObject *object = getProperty(key);
+	if (OSNumber *number = OSDynamicCast(OSNumber, object))
+		return number->unsigned32BitValue();
+	if (OSBoolean *flag = OSDynamicCast(OSBoolean, object))
+		return flag->isTrue();
+	return fallback;
+}
+
+/*******************************************************************************************/
+/*******************************************************************************************/
+
 int VoodooHDADevice::pcmAttach(PcmDevice *pcmDevice)
 {
 	ASSERT(pcmDevice);
@@ -4105,6 +4121,23 @@ int VoodooHDADevice::pcmAttach(PcmDevice *pcmDevice)
   if (pcmDevice->digital >= 2) {
     // Для HDMI/DP на AMD увеличиваем число блоков для более частых прерываний
     pcmDevice->chanNumBlocks = pcmDevice->chanSize / HDA_BUFSZ_MIN; /* 4KB per entry */
+  }
+  /*
+   * The personality may set the number of BDL entries. VMware's HDA moves its DMA a period at a time,
+   * one BDL entry long when that is no longer than sound.maxPeriodSizeMS (in whole milliseconds,
+   * default 50), else that maximum rounded up to a frame. It cuts the period that would run past the
+   * end of the buffer short but still spends a whole period's time on it, so unless the periods tile
+   * the buffer exactly the host plays a little silence on every pass, which sounds like a crackle.
+   * Entries short enough to be the period make the periods tile the buffer.
+   */
+  {
+    UInt32 blocks = tuning("BufferBlocks", "voodoohda-buffer-blocks", pcmDevice->chanNumBlocks);
+    if (blocks >= HDA_BDL_MIN && blocks <= HDA_BDL_MAX && !(pcmDevice->chanSize % blocks) &&
+        !((pcmDevice->chanSize / blocks) % HDA_BLK_MIN))
+      pcmDevice->chanNumBlocks = blocks;
+    else
+      errorMsg("warning: ignoring %u buffer blocks for %u bytes\n", (unsigned) blocks,
+               (unsigned) pcmDevice->chanSize);
   }
 
 	dumpMsg("+--------------------------------------+\n");

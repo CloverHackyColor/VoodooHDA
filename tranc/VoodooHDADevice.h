@@ -207,6 +207,11 @@ public:
 	bool suspend();
 	bool resume();
 
+	/* A setting from the personality, or from a boot-arg that overrides it (numbers, and booleans as
+	   0 or 1), so that a setting can be tried with a reboot rather than a rebuild and a new approval
+	   of the kext. */
+	UInt32 tuning(const char *key, const char *bootArg, UInt32 fallback);
+
 	/**************/
 
 	void lockMsgBuffer();
