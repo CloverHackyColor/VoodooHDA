@@ -374,13 +374,26 @@ bool VoodooHDAEngine::initHardware(IOService *provider)
 	logMsg("setDesc portName = %s\n", mPortName);
 	setDescription(mPortName);
 
-	setSampleOffset(SAMPLE_OFFSET);
-	setInputSampleOffset(SAMPLE_OFFSET);
-	setSampleLatency(SAMPLE_LATENCY);
-	if (version_major > 10)			/* newer than SnowLeopard */
- 	  setClockIsStable(true);
-	else
-	  setProperty(kIOAudioEngineClockIsStableKey, 1ULL, 32U);
+	// The personality (or a boot-arg, see VoodooHDADevice::tuning) may override the safety offset and
+	// latency (in sample frames) and whether the engine's clock counts as stable. A virtual controller
+	// that moves its DMA position in steps (VMware moves a whole period at a time) needs a safety offset
+	// of at least one step: Core Audio writes that far ahead of where it thinks the DMA is, and a step
+	// that reaches past what it wrote plays stale or erased samples.
+	{
+		UInt32 sampleOffset = mDevice->tuning("SampleOffset", "voodoohda-sample-offset", SAMPLE_OFFSET);
+		UInt32 sampleLatency = mDevice->tuning("SampleLatency", "voodoohda-sample-latency", SAMPLE_LATENCY);
+		bool clockIsStable = mDevice->tuning("ClockIsStable", "voodoohda-clock-stable", true);
+		IOLog("VoodooHDA: %u buffer blocks, sample offset %u, latency %u, clock %s\n",
+				(unsigned) mChannel->numBlocks, (unsigned) sampleOffset, (unsigned) sampleLatency,
+				clockIsStable ? "stable" : "not stable");
+		setSampleOffset(sampleOffset);
+		setInputSampleOffset(sampleOffset);
+		setSampleLatency(sampleLatency);
+		if (version_major > 10)			/* newer than SnowLeopard */
+			setClockIsStable(clockIsStable);
+		else
+			setProperty(kIOAudioEngineClockIsStableKey, clockIsStable ? 1ULL : 0ULL, 32U);
+	}
 
 	if (!createAudioStream()) {
 		errorMsg("error: createAudioStream failed\n");
@@ -728,8 +741,12 @@ int VoodooHDAEngine::getEngineId()
 
 IOReturn VoodooHDAEngine::performAudioEngineStart()
 {
-	takeTimeStamp(false);
+	// Start the DMA before taking the zero time stamp. Under VMware the write that sets the
+	// stream's RUN bit returns only once the host has opened its audio device, hundreds of
+	// milliseconds later; a stamp taken before it makes the first loop look that much longer than
+	// it is, and Core Audio, resynchronising to the next one, drops about a second of output.
 	mDevice->channelStart(mChannel);
+	takeTimeStamp(false);
 
 	return kIOReturnSuccess;
 }
