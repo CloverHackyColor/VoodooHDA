@@ -2193,9 +2193,11 @@ void VoodooHDADevice::audioCtlDestAmp(FunctionGroup *funcGroup, nid_t nid, int i
 		/* The only exception is if real HP redirection is configured
 		   and this is a duplication point.
 		   XXX: Actually exception is not completely correct.
-		   XXX: Duplication point check is not perfect. */
+		   XXX: Duplication point check is not perfect.
+		   The jack isn't always at sequence 15 here (see jackPin in audioAssociationParse), so test its own bit. */
 		if (((consumers == 2) && ((widget->bindAssoc < 0) || (assocs[widget->bindAssoc].hpredir < 0) ||
-				assocs[widget->bindAssoc].fakeredir || (widget->bindSeqMask & (1 << 15)) == 0)) ||
+				assocs[widget->bindAssoc].fakeredir ||
+				(widget->bindSeqMask & (1 << assocs[widget->bindAssoc].jackPin)) == 0)) ||
 				(consumers > 2))
 			return;
 
